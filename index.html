@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pranzi">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Pranzi</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f2f2f7; --card:#fff; --text:#111; --muted:#6b6b70; --accent:#0a66d6; --meal:#d8ecd9; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#000; --card:#1c1c1e; --text:#f5f5f7; --muted:#a1a1a6; --accent:#4da3ff; --meal:#1f4a2a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px -apple-system, system-ui, sans-serif;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(20px, env(safe-area-inset-bottom)); }
+  main { max-width:480px; margin:0 auto; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+  h1 { font-size:20px; margin:0; text-transform:capitalize; }
+  button, input { font:inherit; color:inherit; }
+  button { border:0; border-radius:10px; background:var(--card); color:var(--accent); min-height:44px; min-width:44px; padding:0 14px; }
+  .big { font-size:34px; font-weight:700; margin:4px 0; }
+  .muted { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:3px; text-align:center; }
+  .grid button { min-width:0; height:56px; padding:2px 0; background:transparent; color:var(--text); display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .grid button small { font-size:10px; color:var(--muted); max-width:100%; overflow:hidden; white-space:nowrap; }
+  .grid button.meal { background:var(--meal); }
+  .grid button.meal small { color:var(--text); }
+  .grid button.today { box-shadow: inset 0 0 0 2px var(--accent); }
+  dialog { border:0; border-radius:14px; background:var(--card); color:var(--text); width:min(92vw, 420px); padding:18px; }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  label { display:block; margin:12px 0 4px; font-size:14px; color:var(--muted); }
+  input[type=text] { width:100%; min-height:44px; border:1px solid var(--muted); border-radius:10px; background:transparent; padding:0 10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between; margin-top:14px; }
+  .row button { background:var(--bg); flex:1; }
+  .error { color:#d93025; font-size:14px; min-height:1em; margin:8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button id="prev" aria-label="Mese precedente">‹</button>
+    <h1 id="title"></h1>
+    <button id="next" aria-label="Mese successivo">›</button>
+  </header>
+  <p class="error" id="fatal" role="alert"></p>
+
+  <section class="card" aria-live="polite">
+    <div class="muted" id="dueLabel"></div>
+    <div class="big" id="due"></div>
+    <div class="muted" id="summary"></div>
+  </section>
+
+  <section class="card">
+    <div class="grid muted" aria-hidden="true"><span>Lun</span><span>Mar</span><span>Mer</span><span>Gio</span><span>Ven</span><span>Sab</span><span>Dom</span></div>
+    <div class="grid" id="days"></div>
+  </section>
+
+  <section class="card">
+    <label for="rate" style="margin-top:0">Rimborso a pasto (€)</label>
+    <input type="text" id="rate" inputmode="decimal">
+    <p class="error" id="rateError" role="alert"></p>
+    <div class="row">
+      <button id="export">Esporta backup</button>
+      <button id="import">Importa</button>
+    </div>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </section>
+</main>
+
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <form id="form" novalidate>
+    <strong id="sheetTitle"></strong>
+    <label for="place">Dove lavori</label>
+    <input type="text" id="place" list="places" autocomplete="off">
+    <datalist id="places"></datalist>
+    <label for="spent">Spesa pranzo (€)</label>
+    <input type="text" id="spent" inputmode="decimal" placeholder="es. 12,50">
+    <p class="error" id="formError" role="alert"></p>
+    <div class="row">
+      <button type="button" id="remove">Cancella</button>
+      <button type="button" id="cancel">Chiudi</button>
+      <button type="submit"><strong>Salva</strong></button>
+    </div>
+  </form>
+</dialog>
+
+<script src="calc.js"></script>
+<script>
+const KEY = 'pranzi';
+const $ = id => document.getElementById(id);
+const euro = c => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(c / 100);
+const editable = c => (c / 100).toFixed(2).replace('.', ',');
+const pad = n => String(n).padStart(2, '0');
+const monthName = d => d.toLocaleDateString('it-IT', { month: 'long' });
+
+let data = { rate: DEFAULT_RATE, days: {} };
+let broken = false; // dati illeggibili: non sovrascriverli mai
+try {
+  const raw = localStorage.getItem(KEY);
+  if (raw) {
+    const parsed = JSON.parse(raw);
+    if (!isValidData(parsed)) throw new Error('formato');
+    data = parsed;
+  }
+} catch (e) {
+  broken = true;
+  $('fatal').textContent = 'Non riesco a leggere i dati salvati. Non li modifico: importa un backup.';
+}
+
+const now = new Date();
+let view = new Date(now.getFullYear(), now.getMonth(), 1);
+let selected = null;
+
+const monthKey = () => `${view.getFullYear()}-${pad(view.getMonth() + 1)}`;
+
+// Salva una copia; lo stato cambia solo se la scrittura riesce.
+function save(next) {
+  if (broken) return false;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(next));
+  } catch (e) {
+    $('fatal').textContent = 'Salvataggio non riuscito: memoria piena o navigazione privata.';
+    alert($('fatal').textContent);
+    return false;
+  }
+  data = next;
+  render();
+  return true;
+}
+
+function render() {
+  const y = view.getFullYear(), m = view.getMonth();
+  const t = monthTotals(data.days, monthKey());
+  $('title').textContent = `${monthName(view)} ${y}`;
+  $('dueLabel').textContent = `Da ricevere a ${monthName(new Date(y, m + 1, 1))}`;
+  $('due').textContent = euro(t.due);
+  $('summary').textContent = `${t.meals} ${t.meals === 1 ? 'pasto' : 'pasti'} · speso ${euro(t.spent)} · differenza ${t.diff > 0 ? '+' : ''}${euro(t.diff)}`;
+  $('rate').value = editable(data.rate);
+
+  const cells = [];
+  for (let i = (view.getDay() + 6) % 7; i > 0; i--) cells.push(document.createElement('span'));
+  for (let n = 1; n <= new Date(y, m + 1, 0).getDate(); n++) {
+    const date = `${monthKey()}-${pad(n)}`;
+    const d = data.days[date];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = n;
+    const info = document.createElement('small');
+    info.textContent = d ? (d.spent ? editable(d.spent) : d.place) : '';
+    const place = document.createElement('small');
+    place.textContent = d && d.spent ? d.place : '';
+    b.append(info, place);
+    if (d && d.spent) b.classList.add('meal');
+    if (new Date(y, m, n).toDateString() === new Date().toDateString()) b.classList.add('today');
+    b.setAttribute('aria-label', `${n} ${monthName(view)}${d ? `, ${d.place}, ${euro(d.spent)}` : ''}`);
+    b.onclick = () => openDay(date);
+    cells.push(b);
+  }
+  $('days').replaceChildren(...cells);
+}
+
+function openDay(date) {
+  selected = date;
+  const d = data.days[date];
+  $('sheetTitle').textContent = new Date(date + 'T12:00').toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('place').value = d ? d.place : '';
+  $('spent').value = d && d.spent ? editable(d.spent) : '';
+  $('formError').textContent = '';
+  $('remove').hidden = !d;
+  $('places').replaceChildren(...[...new Set(Object.values(data.days).map(x => x.place).filter(Boolean))].sort().map(p => new Option(p)));
+  $('sheet').showModal();
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const place = $('place').value.trim();
+  const spent = parseEuro($('spent').value);
+  if (spent === null) return void ($('formError').textContent = 'Importo non valido. Esempio: 12,50');
+  if (!place && !spent) return void ($('formError').textContent = 'Scrivi il luogo o la spesa.');
+  const old = data.days[selected];
+  const rate = old ? old.rate : data.rate;
+  if (save({ ...data, days: { ...data.days, [selected]: { place, spent, rate } } })) $('sheet').close();
+  else $('formError').textContent = 'Non salvato.';
+};
+$('remove').onclick = () => {
+  if (!confirm('Cancellare questo giorno?')) return;
+  const days = { ...data.days };
+  delete days[selected];
+  if (save({ ...data, days })) $('sheet').close();
+};
+$('cancel').onclick = () => $('sheet').close();
+
+$('rate').onchange = () => {
+  const rate = parseEuro($('rate').value);
+  if (!rate) return void ($('rateError').textContent = 'Importo non valido. Esempio: 17');
+  $('rateError').textContent = '';
+  const month = monthKey();
+  const old = Object.keys(data.days).filter(k => k.startsWith(month) && data.days[k].rate !== rate);
+  const days = { ...data.days };
+  if (old.length && confirm(`Usare ${euro(rate)} anche per i giorni già segnati di ${monthName(view)}?\n(Annulla = solo per i prossimi che segni)`))
+    old.forEach(k => days[k] = { ...days[k], rate });
+  save({ rate, days });
+};
+
+$('prev').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); render(); };
+$('next').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); render(); };
+
+$('export').onclick = async () => {
+  // con dati illeggibili esporta il testo grezzo, per poterli recuperare
+  const text = broken ? localStorage.getItem(KEY) : JSON.stringify(data);
+  const file = new File([text], `pranzi-backup-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  let next;
+  try { next = JSON.parse(await file.text()); } catch (e) { next = null; }
+  if (!isValidData(next)) return alert('File non valido: non ho cambiato nulla.');
+  if (!confirm(`Sostituire i dati attuali con il backup (${Object.keys(next.days).length} giorni)?`)) return;
+  const was = broken;
+  broken = false;
+  if (save(next)) $('fatal').textContent = '';
+  else broken = was;
+};
+
+// iOS riapre l'app senza ricaricarla: se è cambiato giorno, torna al mese corrente.
+let today = new Date().toDateString();
+document.addEventListener('visibilitychange', () => {
+  const d = new Date();
+  if (document.hidden || d.toDateString() === today || $('sheet').open || document.activeElement === $('rate')) return;
+  today = d.toDateString();
+  view = new Date(d.getFullYear(), d.getMonth(), 1);
+  render();
+});
+
+render();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
