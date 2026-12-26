@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#202a3f"/><stop offset="1" stop-color="#0c1117"/></linearGradient>
+<radialGradient id="glow" cx="256" cy="256" r="270" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f0b34a" stop-opacity=".34"/><stop offset="1" stop-color="#f0b34a" stop-opacity="0"/></radialGradient>
+<radialGradient id="gold" cx="225" cy="205" r="180" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe9a3"/><stop offset=".55" stop-color="#f6bb4c"/><stop offset="1" stop-color="#dd8a2b"/></radialGradient>
+</defs>
+<rect width="512" height="512" fill="url(#bg)"/>
+<rect width="512" height="512" fill="url(#glow)"/>
+<!-- piatto -->
+<circle cx="256" cy="256" r="124" fill="#d3dae6"/>
+<circle cx="256" cy="256" r="94" fill="url(#gold)"/>
+<ellipse cx="212" cy="214" rx="13" ry="28" transform="rotate(40 212 214)" fill="#fff" opacity=".4"/>
+<path d="M290 219a48 48 0 1 0 0 74M200 243h64M200 269h56" fill="none" stroke="#fff6d8" stroke-width="18" stroke-linecap="round"/>
+<!-- forchetta e coltello -->
+<g fill="#d3dae6">
+<path d="M54 140a8 8 0 0 1 16 0v62h9v-62a8 8 0 0 1 16 0v62h9v-62a8 8 0 0 1 16 0v80c0 22-12 34-22 38v108a11 11 0 0 1-22 0V258c-10-4-22-16-22-38Z"/>
+<path d="M440 132c-30 14-42 62-42 112 0 16 8 24 20 26v96a11 11 0 0 0 22 0Z"/>
+</g>
+</svg>

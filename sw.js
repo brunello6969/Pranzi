@@ -1,6 +1,6 @@
 // Rete prima (così gli aggiornamenti arrivano), copia salvata se sei offline.
-const CACHE = 'pranzi-v3';
-const FILES = ['./', 'index.html', 'calc.js', 'manifest.json', 'icon.png'];
+const CACHE = 'pranzi-v4';
+const FILES = ['./', 'index.html', 'calc.js', 'manifest.json', 'icon.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))));
 
