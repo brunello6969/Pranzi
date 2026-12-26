@@ -60,6 +60,11 @@
   </section>
 
   <section class="card">
+    <div class="muted" id="syncStatus" role="status">I dati restano su questo dispositivo.</div>
+    <div class="row" style="margin-top:8px"><button type="button" id="sync">Sincronizza</button></div>
+  </section>
+
+  <section class="card">
     <label for="rate" style="margin-top:0">Rimborso a pasto (€)</label>
     <input type="text" id="rate" inputmode="decimal">
     <p class="error" id="rateError" role="alert"></p>
@@ -120,6 +125,7 @@ const monthKey = () => `${view.getFullYear()}-${pad(view.getMonth() + 1)}`;
 // Salva una copia; lo stato cambia solo se la scrittura riesce.
 function save(next) {
   if (broken) return false;
+  next = { ...next, u: Math.max(Date.now(), (data.u || 0) + 1) }; // regge l'orologio spostato indietro
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
   } catch (e) {
@@ -129,6 +135,7 @@ function save(next) {
   }
   data = next;
   render();
+  schedSync();
   return true;
 }
 
@@ -234,9 +241,68 @@ $('file').onchange = async () => {
   if (!confirm(`Sostituire i dati attuali con il backup (${Object.keys(next.days).length} giorni)?`)) return;
   const was = broken;
   broken = false;
+  if (was) localStorage.removeItem(GK); // dati illeggibili: riunisci con la copia online, non sovrascriverla
   if (save(next)) $('fatal').textContent = '';
   else broken = was;
 };
+
+/* Memoria online: un gist segreto su GitHub, come nella dashboard. Il token resta solo sul dispositivo. */
+const TK = 'pranzi-token', GK = 'pranzi-gist', GD = 'pranzi-dati', GF = 'pranzi.json';
+let syncTimer = 0, syncing = false, again = false;
+const gh = (path, opts = {}) => fetch('https://api.github.com' + path, { ...opts, cache: 'no-store',
+  headers: { Authorization: 'Bearer ' + localStorage.getItem(TK), Accept: 'application/vnd.github+json' } })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+const status = m => { $('syncStatus').textContent = m; };
+function schedSync() { clearTimeout(syncTimer); if (localStorage.getItem(TK)) syncTimer = setTimeout(sync, 1000); }
+const file = d => ({ [GF]: { content: JSON.stringify(d) } });
+
+async function findGist() {
+  let found;
+  for (let page = 1; !found; page++) {
+    const list = await gh(`/gists?per_page=100&page=${page}`);
+    found = list.find(g => g.description === GD);
+    if (list.length < 100) break;
+  }
+  return (found || await gh('/gists', { method: 'POST',
+    body: JSON.stringify({ description: GD, public: false, files: file({ rate: data.rate, days: {}, u: 0 }) }) })).id;
+}
+
+async function sync() {
+  if (broken || !localStorage.getItem(TK)) return;
+  if (syncing) { again = true; return; }
+  syncing = true;
+  try {
+    const first = !localStorage.getItem(GK);
+    const id = localStorage.getItem(GK) || await findGist();
+    const remote = JSON.parse((await gh('/gists/' + id)).files[GF].content);
+    if (!isValidData(remote)) throw new Error('formato'); // mai sovrascrivere una copia che non capisco
+    const plan = syncPlan(data, remote, first);
+    if (plan.data !== data) {
+      localStorage.setItem(KEY, JSON.stringify(plan.data));
+      data = plan.data;
+      render();
+    }
+    if (plan.upload) await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: file(plan.data) }) });
+    localStorage.setItem(GK, id); // solo a sincronizzazione riuscita: se fallisce, la prossima volta riunisce
+    status('Sincronizzato ✓');
+  } catch (e) {
+    if (e.message === '404') localStorage.removeItem(GK);
+    status(['401', '403', '404'].includes(e.message) ? 'Token non valido, scaduto o senza permesso gist' : 'Non sincronizzato (offline?). I dati sono salvi sul telefono.');
+  }
+  syncing = false;
+  if (again) { again = false; sync(); }
+}
+
+$('sync').onclick = () => {
+  const t = prompt('Incolla il token GitHub (permesso "gist"). Lascia vuoto per spegnere la sincronizzazione.', '');
+  if (t === null) return;
+  const token = t.replace(/[\s"'“”‘’]/g, '');
+  localStorage.removeItem(GK);
+  if (token) { localStorage.setItem(TK, token); status('Sincronizzo…'); sync(); }
+  else { localStorage.removeItem(TK); status('I dati restano su questo dispositivo.'); }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+addEventListener('online', sync);
 
 // iOS riapre l'app senza ricaricarla: se è cambiato giorno, torna al mese corrente.
 let today = new Date().toDateString();
@@ -249,6 +315,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 render();
+if (!broken && localStorage.getItem(TK)) { status('Sincronizzo…'); sync(); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 </script>

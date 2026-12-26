@@ -29,4 +29,16 @@ function isValidData(data) {
       /^\d{4}-\d{2}-\d{2}$/.test(date) && !!d && typeof d.place === 'string' && cents(d.spent) && cents(d.rate));
 }
 
-if (typeof module !== 'undefined') module.exports = { DEFAULT_RATE, parseEuro, monthTotals, isValidData };
+// Decide tra dati del telefono e copia online. u = ora dell'ultima modifica.
+// shortcut: vince l'ultima modifica di tutto il file; unire giorno per giorno se si scrive da più dispositivi.
+function syncPlan(local, remote, first, now = Date.now()) {
+  const lu = local.u || 0, ru = remote.u || 0;
+  if (first) { // primo collegamento: unisce i giorni, nessuno va perso
+    const [older, newer] = ru > lu ? [local, remote] : ru ? [remote, local] : [remote, { ...local, u: now }];
+    // la tariffa già salvata online vince su quella di un telefono appena installato
+    return { data: { rate: ru ? remote.rate : local.rate, days: { ...older.days, ...newer.days }, u: Math.max(now, lu + 1, ru + 1) }, upload: true };
+  }
+  return ru > lu ? { data: remote, upload: false } : { data: local, upload: lu > ru };
+}
+
+if (typeof module !== 'undefined') module.exports = { DEFAULT_RATE, parseEuro, monthTotals, isValidData, syncPlan };

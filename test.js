@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseEuro, monthTotals, isValidData } = require('./calc.js');
+const { parseEuro, monthTotals, isValidData, syncPlan } = require('./calc.js');
 
 const day = (spent, rate = 1700, place = 'Roma') => ({ place, spent, rate });
 
@@ -32,4 +32,19 @@ test('backup non valido rifiutato', () => {
   for (const bad of [null, {}, { rate: 1700, days: [] }, { rate: '17', days: {} },
     { rate: 1700, days: { x: day(1) } }, { rate: 1700, days: { '2026-12-01': day(-1) } }])
     assert.ok(!isValidData(bad), JSON.stringify(bad));
+});
+
+test('sincronizzazione', () => {
+  const doc = (u, days, rate = 1700) => ({ rate, days, u });
+  const a = { '2026-12-01': day(100) }, b = { '2026-12-02': day(200) };
+  // primo collegamento: unisce; la tariffa online vale se il telefono è nuovo
+  assert.deepEqual(syncPlan(doc(undefined, {}), doc(5, b, 1500), true, 9), { data: doc(9, b, 1500), upload: true });
+  assert.deepEqual(syncPlan(doc(undefined, a, 2000), doc(0, {}), true, 9), { data: doc(9, a, 2000), upload: true });
+  assert.deepEqual(syncPlan(doc(7, a), doc(5, b), true, 9).data.days, { ...a, ...b });
+  assert.equal(syncPlan(doc(7, a), doc(5, b, 1500), true, 9).data.rate, 1500);
+  assert.equal(syncPlan(doc(7, a), doc(50, b), true, 9).data.u, 51);
+  // poi vince il più recente, anche se ha cancellato un giorno
+  assert.deepEqual(syncPlan(doc(7, {}), doc(5, a), false), { data: doc(7, {}), upload: true });
+  assert.deepEqual(syncPlan(doc(5, a), doc(7, b), false), { data: doc(7, b), upload: false });
+  assert.equal(syncPlan(doc(7, a), doc(7, a), false).upload, false);
 });
